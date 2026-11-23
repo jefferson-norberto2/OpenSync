@@ -1,21 +1,21 @@
 # OpenCode Ollama Sync
 
-A lightweight, cross-platform (Linux and Windows) desktop application in pure Python that discovers models from one or more Ollama servers on your local network and updates your OpenCode configuration file (`opencode.jsonc`).
+A lightweight, cross-platform (Linux and Windows) desktop application built with Python and PySide6 that discovers models from one or more Ollama servers on your local network and updates your OpenCode configuration file (`opencode.jsonc`).
 
 ## Features
 
-- Zero third-party runtime dependencies (uses only the Python standard library).
+- Native cross-platform desktop interface powered by PySide6 (`pyside6-essentials`) with Python standard library networking and JSONC parsing.
 - Normalizes host addresses automatically (e.g. `192.168.155.46` -> `http://192.168.155.46:11434`).
 - Safely parses existing JSONC files with `//` comments, `/* ... */` block comments, and trailing commas while preserving URLs and custom model settings.
 - Persists configured servers in `~/.config/opencode/ollama_sync_hosts.json`.
-- Runs network discovery in a background thread so the Tkinter UI stays responsive.
+- Runs network discovery in a background `QThread` worker so the UI stays responsive.
 - Leaves `opencode.jsonc` untouched if no servers respond successfully.
 
 ## Prerequisites
 
 - **Python:** 3.11 or newer
 - **Package manager:** [`uv`](https://docs.astral.sh/uv/)
-- **Linux note:** If building or running against system Python on Debian/Ubuntu, ensure Tkinter is installed (`sudo apt-get install python3-tk`).
+- **Linux note:** Qt 6 on Debian/Ubuntu requires standard X11/EGL system libraries (such as `libegl1`, `libgl1`, `libdbus-1-3`, `libxkbcommon-x11-0`, and `libxcb-cursor0`).
 
 ## Running Locally
 
@@ -38,7 +38,13 @@ By default, the app targets `$XDG_CONFIG_HOME/opencode/opencode.jsonc` when `XDG
 Run the `pytest` unit test suite:
 
 ```bash
-uv run pytest
+uv run pytest -v
+```
+
+You can also verify the PySide6 GUI in headless environments:
+
+```bash
+QT_QPA_PLATFORM=offscreen uv run python -c "from PySide6 import QtWidgets; from opencode_ollama_sync.gui import OllamaSyncApp; app = QtWidgets.QApplication([]); win = OllamaSyncApp(); win.close()"
 ```
 
 ## Building Standalone Executables

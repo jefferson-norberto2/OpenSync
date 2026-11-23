@@ -1,13 +1,12 @@
-"""Cross-platform Tkinter desktop GUI for OpenCode Ollama Sync."""
+"""Cross-platform PySide6 desktop GUI for OpenCode Ollama Sync."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 import sys
-import threading
-import tkinter as tk
-from tkinter import filedialog, ttk
+
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from opencode_ollama_sync.sync import (
     OllamaHost,
@@ -19,245 +18,236 @@ from opencode_ollama_sync.sync import (
     sync_ollama_hosts,
 )
 
+_REMOVE_BUTTON_WIDTH = 84
+
+_APP_STYLESHEET = """
+QGroupBox {
+    border: 1px solid rgba(128, 128, 128, 0.30);
+    border-radius: 6px;
+    margin-top: 10px;
+    padding: 12px 10px 10px 10px;
+    font-weight: 600;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 10px;
+    padding: 0 5px;
+}
+QLabel#columnHeader {
+    font-weight: 600;
+}
+QWidget#rowsContainer {
+    background: transparent;
+}
+QLineEdit, QPlainTextEdit {
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    border-radius: 5px;
+    padding: 5px 8px;
+}
+QLineEdit:focus, QPlainTextEdit:focus {
+    border: 1px solid #2563eb;
+}
+QPushButton {
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    border-radius: 5px;
+    padding: 6px 12px;
+}
+QPushButton:hover {
+    border-color: rgba(128, 128, 128, 0.65);
+}
+QPushButton#primaryButton {
+    background-color: #2563eb;
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    padding: 9px 16px;
+    font-weight: 600;
+}
+QPushButton#primaryButton:hover {
+    background-color: #1d4ed8;
+}
+QPushButton#primaryButton:pressed {
+    background-color: #1e40af;
+}
+QPushButton#primaryButton:disabled {
+    background-color: rgba(37, 99, 235, 0.45);
+    color: rgba(255, 255, 255, 0.78);
+}
+"""
+
 
 @dataclass
 class _ServerRow:
-    """UI widgets and StringVars for a single Ollama server entry row."""
+    """UI widgets for a single Ollama server entry row."""
 
-    label_var: tk.StringVar
-    url_var: tk.StringVar
-    provider_id_var: tk.StringVar
-    label_entry: ttk.Entry
-    url_entry: ttk.Entry
-    provider_id_entry: ttk.Entry
-    remove_button: ttk.Button
-
-    def widgets(self) -> tuple[tk.Widget, ...]:
-        """Return all widgets owned by this row."""
-        return (
-            self.label_entry,
-            self.url_entry,
-            self.provider_id_entry,
-            self.remove_button,
-        )
+    container: QtWidgets.QWidget
+    label_edit: QtWidgets.QLineEdit
+    url_edit: QtWidgets.QLineEdit
+    provider_id_edit: QtWidgets.QLineEdit
+    remove_button: QtWidgets.QPushButton
 
     def to_host(self) -> OllamaHost:
         """Convert row field values into a trimmed OllamaHost instance."""
         return OllamaHost(
-            label=self.label_var.get().strip(),
-            url=self.url_var.get().strip(),
-            provider_id=self.provider_id_var.get().strip(),
+            label=self.label_edit.text().strip(),
+            url=self.url_edit.text().strip(),
+            provider_id=self.provider_id_edit.text().strip(),
         )
 
 
-class OllamaSyncApp:
-    """Main Tkinter application window for syncing Ollama models to OpenCode."""
+class _SyncWorker(QtCore.QObject):
+    """Background worker that runs sync_ollama_hosts off the Qt GUI thread."""
+
+    finished = QtCore.Signal(object)
+    failed = QtCore.Signal(str)
+
+    def __init__(self, hosts: list[OllamaHost], config_path: Path) -> None:
+        super().__init__()
+        self._hosts = hosts
+        self._config_path = config_path
+
+    @QtCore.Slot()
+    def run(self) -> None:
+        """Execute network discovery and configuration update."""
+        try:
+            summary = sync_ollama_hosts(self._hosts, config_path=self._config_path)
+        except Exception as exc:  # noqa: BLE001 - report unexpected failures via signal
+            self.failed.emit(str(exc))
+            return
+        self.finished.emit(summary)
+
+
+class OllamaSyncApp(QtWidgets.QMainWindow):
+    """Main PySide6 window for syncing Ollama server models into OpenCode."""
 
     def __init__(
         self,
-        root: tk.Tk,
         *,
         config_path: Path | None = None,
         hosts_path: Path | None = None,
+        parent: QtWidgets.QWidget | None = None,
     ) -> None:
-        self.root = root
+        super().__init__(parent)
         self._hosts_path = hosts_path or get_hosts_file_path()
         self._rows: list[_ServerRow] = []
         self._is_syncing = False
+        self._sync_thread: QtCore.QThread | None = None
+        self._sync_worker: _SyncWorker | None = None
 
         self._configure_window()
         self._build_ui(default_config_path=config_path or get_default_config_path())
         self._load_initial_hosts()
 
     def _configure_window(self) -> None:
-        """Set window title, size constraints, and cross-platform ttk theme."""
-        self.root.title("OpenCode Ollama Sync")
-        self.root.geometry("780x560")
-        self.root.minsize(680, 460)
-        self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(0, weight=1)
-
-        style = ttk.Style(self.root)
-        if sys.platform.startswith("linux") and "clam" in style.theme_names():
-            style.theme_use("clam")
+        """Configure window metadata, sizing, and cross-platform QSS."""
+        self.setWindowTitle("OpenCode Ollama Sync")
+        self.resize(800, 580)
+        self.setMinimumSize(680, 480)
+        self.setStyleSheet(_APP_STYLESHEET)
 
     def _build_ui(self, *, default_config_path: Path) -> None:
-        """Construct all GUI sections and bind responsive grid layouts."""
-        container = ttk.Frame(self.root, padding=12)
-        container.grid(row=0, column=0, sticky="nsew")
-        container.columnconfigure(0, weight=1)
-        container.rowconfigure(1, weight=2)
-        container.rowconfigure(3, weight=3)
+        """Construct all window sections and responsive layouts."""
+        central = QtWidgets.QWidget(self)
+        self.setCentralWidget(central)
 
-        self._build_target_section(container, default_config_path)
-        self._build_servers_section(container)
-        self._build_sync_button(container)
-        self._build_log_section(container)
+        root_layout = QtWidgets.QVBoxLayout(central)
+        root_layout.setContentsMargins(16, 16, 16, 16)
+        root_layout.setSpacing(12)
 
-    def _build_target_section(
-        self, parent: ttk.Frame, default_config_path: Path
-    ) -> None:
-        """Build the target opencode.jsonc file path input and Browse button."""
-        target_frame = ttk.LabelFrame(parent, text="Target File", padding=10)
-        target_frame.grid(row=0, column=0, sticky="ew", pady=(0, 10))
-        target_frame.columnconfigure(0, weight=1)
+        root_layout.addWidget(self._build_target_section(default_config_path))
+        root_layout.addWidget(self._build_servers_section(), stretch=2)
 
-        self.config_path_var = tk.StringVar(value=str(default_config_path))
-        self._config_entry = ttk.Entry(target_frame, textvariable=self.config_path_var)
-        self._config_entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self._sync_button = QtWidgets.QPushButton("Sync Models")
+        self._sync_button.setObjectName("primaryButton")
+        self._sync_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self._sync_button.clicked.connect(self._on_sync_clicked)
+        root_layout.addWidget(self._sync_button)
 
-        browse_button = ttk.Button(
-            target_frame,
-            text="Browse...",
-            command=self._on_browse_clicked,
+        root_layout.addWidget(self._build_log_section(), stretch=3)
+
+    def _build_target_section(self, default_config_path: Path) -> QtWidgets.QGroupBox:
+        """Build the target opencode.jsonc path input and Browse button."""
+        group = QtWidgets.QGroupBox("Target opencode.jsonc")
+        layout = QtWidgets.QHBoxLayout(group)
+        layout.setSpacing(8)
+
+        self.config_path_edit = QtWidgets.QLineEdit(str(default_config_path))
+        self.config_path_edit.setPlaceholderText("Path to opencode.jsonc")
+        layout.addWidget(self.config_path_edit, stretch=1)
+
+        browse_button = QtWidgets.QPushButton("Browse...")
+        browse_button.clicked.connect(self._on_browse_clicked)
+        layout.addWidget(browse_button)
+
+        return group
+
+    def _build_servers_section(self) -> QtWidgets.QGroupBox:
+        """Build the column headers, scrollable server rows, and Add Server button."""
+        group = QtWidgets.QGroupBox("Ollama Servers")
+        group_layout = QtWidgets.QVBoxLayout(group)
+        group_layout.setSpacing(8)
+
+        headers_layout = QtWidgets.QHBoxLayout()
+        headers_layout.setContentsMargins(0, 0, 4, 0)
+        headers_layout.setSpacing(8)
+
+        header_specs = (
+            ("Label", 2),
+            ("IP or URL (default port 11434)", 4),
+            ("Provider ID (optional)", 2),
         )
-        browse_button.grid(row=0, column=1, sticky="e")
+        for text, stretch in header_specs:
+            label = QtWidgets.QLabel(text)
+            label.setObjectName("columnHeader")
+            headers_layout.addWidget(label, stretch=stretch)
 
-    def _build_servers_section(self, parent: ttk.Frame) -> None:
-        """Build the scrollable Ollama server table and Add Server button."""
-        servers_frame = ttk.LabelFrame(parent, text="Ollama Servers", padding=10)
-        servers_frame.grid(row=1, column=0, sticky="nsew", pady=(0, 10))
-        servers_frame.columnconfigure(0, weight=1)
-        servers_frame.rowconfigure(0, weight=1)
+        headers_layout.addSpacing(_REMOVE_BUTTON_WIDTH)
+        group_layout.addLayout(headers_layout)
 
-        list_container = ttk.Frame(servers_frame)
-        list_container.grid(row=0, column=0, sticky="nsew")
-        list_container.columnconfigure(0, weight=1)
-        list_container.rowconfigure(0, weight=1)
-
-        self._servers_canvas = tk.Canvas(
-            list_container,
-            highlightthickness=0,
-            borderwidth=0,
-            height=150,
+        scroll_area = QtWidgets.QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll_area.setHorizontalScrollBarPolicy(
+            QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
-        self._servers_canvas.grid(row=0, column=0, sticky="nsew")
 
-        servers_scrollbar = ttk.Scrollbar(
-            list_container,
-            orient="vertical",
-            command=self._servers_canvas.yview,
+        rows_container = QtWidgets.QWidget()
+        rows_container.setObjectName("rowsContainer")
+        self._rows_layout = QtWidgets.QVBoxLayout(rows_container)
+        self._rows_layout.setContentsMargins(0, 0, 4, 0)
+        self._rows_layout.setSpacing(6)
+        self._rows_layout.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
+
+        scroll_area.setWidget(rows_container)
+        group_layout.addWidget(scroll_area, stretch=1)
+
+        controls_layout = QtWidgets.QHBoxLayout()
+        add_button = QtWidgets.QPushButton("+ Add Server")
+        add_button.clicked.connect(lambda: self._add_row())
+        controls_layout.addWidget(add_button)
+        controls_layout.addStretch(1)
+        group_layout.addLayout(controls_layout)
+
+        return group
+
+    def _build_log_section(self) -> QtWidgets.QGroupBox:
+        """Build the read-only monospace output log section."""
+        group = QtWidgets.QGroupBox("Output")
+        layout = QtWidgets.QVBoxLayout(group)
+
+        self._log_edit = QtWidgets.QPlainTextEdit()
+        self._log_edit.setReadOnly(True)
+        fixed_font = QtGui.QFontDatabase.systemFont(
+            QtGui.QFontDatabase.SystemFont.FixedFont
         )
-        servers_scrollbar.grid(row=0, column=1, sticky="ns")
-        self._servers_canvas.configure(yscrollcommand=servers_scrollbar.set)
+        self._log_edit.setFont(fixed_font)
+        layout.addWidget(self._log_edit)
 
-        self._rows_frame = ttk.Frame(self._servers_canvas)
-        self._rows_frame.columnconfigure(0, weight=2, minsize=120)
-        self._rows_frame.columnconfigure(1, weight=4, minsize=220)
-        self._rows_frame.columnconfigure(2, weight=2, minsize=140)
-        self._rows_frame.columnconfigure(3, weight=0)
-
-        self._canvas_window_id = self._servers_canvas.create_window(
-            (0, 0),
-            window=self._rows_frame,
-            anchor="nw",
-        )
-        self._rows_frame.bind("<Configure>", self._on_rows_frame_configure)
-        self._servers_canvas.bind("<Configure>", self._on_canvas_configure)
-        self._servers_canvas.bind("<Enter>", self._bind_mousewheel)
-        self._servers_canvas.bind("<Leave>", self._unbind_mousewheel)
-
-        headers = (
-            "Label",
-            "IP or URL (default port 11434)",
-            "Provider ID (optional)",
-            "",
-        )
-        for col_idx, header_text in enumerate(headers):
-            header_label = ttk.Label(
-                self._rows_frame,
-                text=header_text,
-                font=("TkDefaultFont", 9, "bold"),
-            )
-            header_label.grid(
-                row=0,
-                column=col_idx,
-                sticky="w",
-                padx=(0, 8) if col_idx < 3 else (0, 0),
-                pady=(0, 6),
-            )
-
-        controls_frame = ttk.Frame(servers_frame)
-        controls_frame.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        add_button = ttk.Button(
-            controls_frame,
-            text="+ Add Server",
-            command=lambda: self._add_row(),
-        )
-        add_button.pack(side="left")
-
-    def _build_sync_button(self, parent: ttk.Frame) -> None:
-        """Build the full-width Sync Models action button."""
-        self._sync_button = ttk.Button(
-            parent,
-            text="Sync Models",
-            command=self._on_sync_clicked,
-        )
-        self._sync_button.grid(row=2, column=0, sticky="ew", pady=(0, 10))
-
-    def _build_log_section(self, parent: ttk.Frame) -> None:
-        """Build the read-only scrollable output log area."""
-        log_frame = ttk.LabelFrame(parent, text="Output Log", padding=10)
-        log_frame.grid(row=3, column=0, sticky="nsew")
-        log_frame.columnconfigure(0, weight=1)
-        log_frame.rowconfigure(0, weight=1)
-
-        self._log_text = tk.Text(
-            log_frame,
-            height=10,
-            wrap="word",
-            state="disabled",
-            font=("TkFixedFont", 9),
-        )
-        self._log_text.grid(row=0, column=0, sticky="nsew")
-
-        log_scrollbar = ttk.Scrollbar(
-            log_frame,
-            orient="vertical",
-            command=self._log_text.yview,
-        )
-        log_scrollbar.grid(row=0, column=1, sticky="ns")
-        self._log_text.configure(yscrollcommand=log_scrollbar.set)
-
-        self._log_text.tag_configure("ok", foreground="#1b7f3b")
-        self._log_text.tag_configure("warn", foreground="#b45309")
-        self._log_text.tag_configure("info", foreground="#1f2937")
-
-    def _on_rows_frame_configure(self, _event: tk.Event[tk.Misc]) -> None:
-        """Update the scrollable region whenever server rows are added or removed."""
-        self._servers_canvas.configure(scrollregion=self._servers_canvas.bbox("all"))
-
-    def _on_canvas_configure(self, event: tk.Event[tk.Misc]) -> None:
-        """Keep the inner server table frame matched to the canvas width."""
-        self._servers_canvas.itemconfigure(self._canvas_window_id, width=event.width)
-
-    def _bind_mousewheel(self, _event: tk.Event[tk.Misc]) -> None:
-        """Enable mousewheel scrolling while the cursor hovers over the server list."""
-        self._servers_canvas.bind_all("<MouseWheel>", self._on_mousewheel)
-        self._servers_canvas.bind_all("<Button-4>", self._on_mousewheel_linux)
-        self._servers_canvas.bind_all("<Button-5>", self._on_mousewheel_linux)
-
-    def _unbind_mousewheel(self, _event: tk.Event[tk.Misc]) -> None:
-        """Restore default scrolling when the cursor leaves the server list."""
-        self._servers_canvas.unbind_all("<MouseWheel>")
-        self._servers_canvas.unbind_all("<Button-4>")
-        self._servers_canvas.unbind_all("<Button-5>")
-
-    def _on_mousewheel(self, event: tk.Event[tk.Misc]) -> None:
-        """Scroll server rows vertically on Windows/macOS."""
-        delta = int(-1 * (event.delta / 120)) if event.delta else 0
-        if delta:
-            self._servers_canvas.yview_scroll(delta, "units")
-
-    def _on_mousewheel_linux(self, event: tk.Event[tk.Misc]) -> None:
-        """Scroll server rows vertically on X11/Linux."""
-        if event.num == 4:
-            self._servers_canvas.yview_scroll(-1, "units")
-        elif event.num == 5:
-            self._servers_canvas.yview_scroll(1, "units")
+        return group
 
     def _load_initial_hosts(self) -> None:
-        """Populate server rows from disk or initialize a single blank row."""
+        """Populate rows from saved hosts or start with one blank row."""
         saved_hosts = load_hosts(self._hosts_path)
         if saved_hosts:
             for host in saved_hosts:
@@ -266,87 +256,90 @@ class OllamaSyncApp:
             self._add_row()
 
     def _add_row(self, host: OllamaHost | None = None) -> None:
-        """Append an editable server row to the servers table."""
-        label_var = tk.StringVar(value=host.label if host else "")
-        url_var = tk.StringVar(value=host.url if host else "")
-        provider_id_var = tk.StringVar(value=host.provider_id if host else "")
+        """Append an editable server row to the servers list."""
+        row_widget = QtWidgets.QWidget()
+        row_layout = QtWidgets.QHBoxLayout(row_widget)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(8)
 
-        label_entry = ttk.Entry(self._rows_frame, textvariable=label_var)
-        url_entry = ttk.Entry(self._rows_frame, textvariable=url_var)
-        provider_id_entry = ttk.Entry(self._rows_frame, textvariable=provider_id_var)
+        label_edit = QtWidgets.QLineEdit(host.label if host else "")
+        label_edit.setPlaceholderText("e.g. desktop")
+
+        url_edit = QtWidgets.QLineEdit(host.url if host else "")
+        url_edit.setPlaceholderText("e.g. 192.168.155.46 or http://host:11434")
+
+        provider_id_edit = QtWidgets.QLineEdit(host.provider_id if host else "")
+        provider_id_edit.setPlaceholderText("Auto (ollama_<label>)")
+
+        remove_button = QtWidgets.QPushButton("Remove")
+        remove_button.setFixedWidth(_REMOVE_BUTTON_WIDTH)
+
+        row_layout.addWidget(label_edit, stretch=2)
+        row_layout.addWidget(url_edit, stretch=4)
+        row_layout.addWidget(provider_id_edit, stretch=2)
+        row_layout.addWidget(remove_button)
 
         row_obj = _ServerRow(
-            label_var=label_var,
-            url_var=url_var,
-            provider_id_var=provider_id_var,
-            label_entry=label_entry,
-            url_entry=url_entry,
-            provider_id_entry=provider_id_entry,
-            remove_button=ttk.Button(self._rows_frame, text="Remove"),
+            container=row_widget,
+            label_edit=label_edit,
+            url_edit=url_edit,
+            provider_id_edit=provider_id_edit,
+            remove_button=remove_button,
         )
-        row_obj.remove_button.configure(command=lambda r=row_obj: self._remove_row(r))
+        remove_button.clicked.connect(lambda _checked=False, r=row_obj: self._remove_row(r))
 
         self._rows.append(row_obj)
-        self._grid_row(row_obj, row_index=len(self._rows))
-
-    def _grid_row(self, row_obj: _ServerRow, *, row_index: int) -> None:
-        """Place a server row's widgets at the specified grid row index."""
-        row_obj.label_entry.grid(
-            row=row_index, column=0, sticky="ew", padx=(0, 8), pady=3
-        )
-        row_obj.url_entry.grid(
-            row=row_index, column=1, sticky="ew", padx=(0, 8), pady=3
-        )
-        row_obj.provider_id_entry.grid(
-            row=row_index, column=2, sticky="ew", padx=(0, 8), pady=3
-        )
-        row_obj.remove_button.grid(row=row_index, column=3, sticky="e", pady=3)
+        self._rows_layout.addWidget(row_widget)
 
     def _remove_row(self, row_obj: _ServerRow) -> None:
-        """Remove the specified server row and re-pack remaining rows cleanly."""
+        """Remove a server row from the list and schedule widget cleanup."""
         if row_obj not in self._rows:
             return
-        for widget in row_obj.widgets():
-            widget.destroy()
         self._rows.remove(row_obj)
-
-        for idx, remaining_row in enumerate(self._rows, start=1):
-            self._grid_row(remaining_row, row_index=idx)
+        self._rows_layout.removeWidget(row_obj.container)
+        row_obj.container.deleteLater()
 
     def _on_browse_clicked(self) -> None:
-        """Open a file chooser dialog to select the target opencode.jsonc file."""
-        current_raw = self.config_path_var.get().strip()
+        """Open a file dialog to choose the target opencode.jsonc path."""
+        current_raw = self.config_path_edit.text().strip()
         current_path = (
             Path(current_raw).expanduser() if current_raw else get_default_config_path()
         )
-        initial_dir = (
-            str(current_path.parent) if current_path.parent.exists() else str(Path.home())
+        initial_target = (
+            str(current_path)
+            if current_path.parent.exists()
+            else str(Path.home() / (current_path.name or "opencode.jsonc"))
         )
-        selected = filedialog.asksaveasfilename(
-            parent=self.root,
-            title="Select OpenCode Configuration File",
-            initialdir=initial_dir,
-            initialfile=current_path.name or "opencode.jsonc",
-            defaultextension=".jsonc",
-            confirmoverwrite=False,
-            filetypes=[
-                ("JSONC files", "*.jsonc"),
-                ("JSON files", "*.json"),
-                ("All files", "*.*"),
-            ],
+
+        selected, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            "Select OpenCode Configuration File",
+            initial_target,
+            "JSONC Files (*.jsonc);;JSON Files (*.json);;All Files (*)",
+            options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite,
         )
         if selected:
-            self.config_path_var.set(selected)
+            self.config_path_edit.setText(selected)
 
-    def _append_log(self, message: str, tag: str = "info") -> None:
-        """Append a line to the read-only output log widget and scroll to bottom."""
-        self._log_text.configure(state="normal")
-        self._log_text.insert("end", message + "\n", tag)
-        self._log_text.see("end")
-        self._log_text.configure(state="disabled")
+    def _append_log(self, message: str, level: str = "info") -> None:
+        """Append a styled line to the read-only output log and scroll to bottom."""
+        cursor = self._log_edit.textCursor()
+        cursor.movePosition(QtGui.QTextCursor.MoveOperation.End)
+        if not self._log_edit.document().isEmpty():
+            cursor.insertText("\n", QtGui.QTextCharFormat())
+
+        text_format = QtGui.QTextCharFormat()
+        if level == "ok":
+            text_format.setForeground(QtGui.QColor("#15803d"))
+        elif level == "warn":
+            text_format.setForeground(QtGui.QColor("#b45309"))
+
+        cursor.insertText(message, text_format)
+        scrollbar = self._log_edit.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
 
     def _collect_hosts(self) -> list[OllamaHost]:
-        """Collect non-blank server rows from the UI."""
+        """Collect non-blank host entries from the server rows."""
         hosts: list[OllamaHost] = []
         for row in self._rows:
             host = row.to_host()
@@ -355,13 +348,13 @@ class OllamaSyncApp:
         return hosts
 
     def _on_sync_clicked(self) -> None:
-        """Persist host rows and launch background model synchronization."""
+        """Persist current host rows and run model sync in a background QThread."""
         if self._is_syncing:
             return
 
-        target_raw = self.config_path_var.get().strip()
+        target_raw = self.config_path_edit.text().strip()
         if not target_raw:
-            self._append_log("[WARN] Target configuration path cannot be empty.", tag="warn")
+            self._append_log("[WARN] Target configuration path cannot be empty.", "warn")
             return
         target_path = Path(target_raw).expanduser()
 
@@ -371,79 +364,96 @@ class OllamaSyncApp:
         except OSError as exc:
             self._append_log(
                 f"[WARN] Could not save host list to {self._hosts_path}: {exc}",
-                tag="warn",
+                "warn",
             )
 
         if not hosts:
             self._append_log(
                 "[WARN] Please add at least one Ollama server before syncing.",
-                tag="warn",
+                "warn",
             )
             return
 
         self._is_syncing = True
-        self._sync_button.configure(state="disabled", text="Syncing...")
-        self._append_log(f"Syncing models from {len(hosts)} server(s)...", tag="info")
+        self._sync_button.setEnabled(False)
+        self._sync_button.setText("Syncing...")
+        self._append_log(f"Syncing models from {len(hosts)} server(s)...")
 
-        worker = threading.Thread(
-            target=self._run_sync_worker,
-            args=(hosts, target_path),
-            daemon=True,
-        )
-        worker.start()
+        thread = QtCore.QThread(self)
+        worker = _SyncWorker(hosts, target_path)
+        worker.moveToThread(thread)
 
-    def _run_sync_worker(self, hosts: list[OllamaHost], target_path: Path) -> None:
-        """Execute network sync in a background daemon thread."""
-        summary: SyncResult | None = None
-        error: Exception | None = None
-        try:
-            summary = sync_ollama_hosts(hosts, config_path=target_path)
-        except Exception as exc:  # noqa: BLE001 - marshal unexpected failures to UI thread
-            error = exc
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._on_sync_succeeded)
+        worker.failed.connect(self._on_sync_failed)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._clear_worker_refs)
 
-        try:
-            self.root.after(0, self._on_sync_complete, summary, error)
-        except tk.TclError:
-            pass
+        self._sync_thread = thread
+        self._sync_worker = worker
+        thread.start()
 
-    def _on_sync_complete(
-        self, summary: SyncResult | None, error: Exception | None
-    ) -> None:
-        """Render sync results in the log and re-enable the Sync Models button."""
+    @QtCore.Slot(object)
+    def _on_sync_succeeded(self, summary: SyncResult) -> None:
+        """Display per-host sync results and re-enable the Sync Models button."""
         self._is_syncing = False
-        self._sync_button.configure(state="normal", text="Sync Models")
-
-        if error is not None:
-            self._append_log(f"[WARN] Synchronization failed: {error}", tag="warn")
-            return
-
-        if summary is None:
-            return
+        self._sync_button.setEnabled(True)
+        self._sync_button.setText("Sync Models")
 
         for result in summary.results:
             if result.ok:
                 self._append_log(
                     f"[OK] {result.label} ({result.url}) -> {result.provider_id}: "
                     f"{result.message}",
-                    tag="ok",
+                    "ok",
                 )
             else:
                 self._append_log(
                     f"[WARN] {result.label} ({result.url or 'no URL'}): {result.message}",
-                    tag="warn",
+                    "warn",
                 )
 
         if summary.updated:
-            self._append_log(f"Saved configuration to: {summary.config_path}", tag="info")
+            self._append_log(f"Saved configuration to: {summary.config_path}")
         else:
             self._append_log(
                 "[WARN] No servers responded successfully; configuration file was not modified.",
-                tag="warn",
+                "warn",
             )
+
+    @QtCore.Slot(str)
+    def _on_sync_failed(self, error_message: str) -> None:
+        """Display unexpected sync failure and re-enable the Sync Models button."""
+        self._is_syncing = False
+        self._sync_button.setEnabled(True)
+        self._sync_button.setText("Sync Models")
+        self._append_log(f"[WARN] Synchronization failed: {error_message}", "warn")
+
+    @QtCore.Slot()
+    def _clear_worker_refs(self) -> None:
+        """Clear QThread/worker references once the thread has exited."""
+        self._sync_worker = None
+        self._sync_thread = None
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        """Wait briefly for any active sync thread before closing the window."""
+        if self._sync_thread is not None and self._sync_thread.isRunning():
+            self._sync_thread.quit()
+            self._sync_thread.wait(2000)
+        super().closeEvent(event)
 
 
 def main() -> None:
-    """Launch the OpenCode Ollama Sync desktop application."""
-    root = tk.Tk()
-    OllamaSyncApp(root)
-    root.mainloop()
+    """Launch the OpenCode Ollama Sync PySide6 desktop application."""
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("OpenCode Ollama Sync")
+    app.setOrganizationName("OpenCode")
+
+    window = OllamaSyncApp()
+    window.show()
+    sys.exit(app.exec())

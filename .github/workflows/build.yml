@@ -25,11 +25,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux Tkinter dependencies
+      - name: Install Linux Qt dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-tk libx11-dev libxtst-dev
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 \
+            libgl1 \
+            libdbus-1-3 \
+            libxkbcommon-x11-0 \
+            libxcb-cursor0 \
+            libxcb-icccm4 \
+            libxcb-keysyms1 \
+            libxcb-shape0
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -42,7 +50,12 @@ jobs:
           uv sync --python 3.12 --dev
 
       - name: Run unit tests
-        run: uv run pytest
+        run: uv run pytest -v
+
+      - name: Run headless PySide6 smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run python -c "from PySide6 import QtWidgets; from opencode_ollama_sync.gui import OllamaSyncApp; app = QtWidgets.QApplication([]); win = OllamaSyncApp(); win.close()"
 
       - name: Build single-file executable
         run: uv run pyinstaller --onefile --windowed --name opencode-ollama-sync src/opencode_ollama_sync/__main__.py
