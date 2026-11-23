@@ -58,6 +58,16 @@ class SyncResult:
 
 
 @dataclass(slots=True)
+class InspectedProvider:
+    """Ollama provider metadata extracted from an existing opencode.jsonc file."""
+
+    provider_id: str
+    label: str
+    url: str
+    models: list[str]
+
+
+@dataclass(slots=True)
 class _FetchedHost:
     """Normalized host metadata and fetched model names for merging."""
 
@@ -66,6 +76,7 @@ class _FetchedHost:
     provider_name: str
     base_url: str
     model_names: list[str]
+    result_index: int
 
 
 def get_default_config_path() -> Path:
@@ -137,6 +148,111 @@ def load_jsonc(path: Path | str) -> Any:
     return parse_jsonc(content)
 
 
+_SEQUENTIAL_OLLAMA_KEY_RE = re.compile(r"^ollama(\d+)$", re.IGNORECASE)
+
+
+def _extract_provider_label(provider_id: str, raw_name: object) -> str:
+    """Derive a clean server label from a provider name or provider key."""
+    if isinstance(raw_name, str):
+        stripped_name = raw_name.strip()
+        if stripped_name.lower().startswith("ollama "):
+            extracted = stripped_name[len("ollama ") :].strip()
+            if extracted:
+                return extracted
+        elif stripped_name and stripped_name.lower() != "ollama":
+            return stripped_name
+
+    lowered_id = provider_id.lower()
+    if lowered_id.startswith("ollama_"):
+        suffix = provider_id[len("ollama_") :].strip("_- ")
+        if suffix:
+            return suffix.capitalize()
+    elif lowered_id.startswith("ollama"):
+        suffix = provider_id[len("ollama") :].strip("_- ")
+        if suffix:
+            return suffix.capitalize() if not suffix.isdigit() else provider_id
+    return provider_id
+
+
+def _is_ollama_provider_entry(provider_id: str, provider_cfg: Any) -> bool:
+    """Return True if a provider entry is managed as an Ollama provider."""
+    if provider_id.lower().startswith("ollama"):
+        return True
+    return (
+        isinstance(provider_cfg, dict)
+        and provider_cfg.get("package") == OPENCODE_OPENAI_PACKAGE
+    )
+
+
+def _is_ollama_provider(provider_id: str, provider_cfg: dict[str, Any]) -> bool:
+    """Return True if a provider entry represents an Ollama server."""
+    if _is_ollama_provider_entry(provider_id, provider_cfg):
+        return True
+    raw_name = provider_cfg.get("name")
+    return isinstance(raw_name, str) and raw_name.strip().lower().startswith("ollama")
+
+
+def _provider_sort_key(item: tuple[int, InspectedProvider]) -> tuple[int, int]:
+    """Order sequential ollama1..ollamaN providers numerically ahead of legacy keys."""
+    original_index, provider = item
+    match = _SEQUENTIAL_OLLAMA_KEY_RE.match(provider.provider_id)
+    if match:
+        return (0, int(match.group(1)))
+    return (1, original_index)
+
+
+def inspect_config_providers(config_path: Path | str) -> list[InspectedProvider]:
+    """Read an opencode.jsonc file and return configured Ollama provider entries."""
+    target_path = Path(config_path).expanduser()
+    config = load_jsonc(target_path)
+    if not isinstance(config, dict):
+        raise ValueError(
+            f"Expected a JSON object in {target_path}, found {type(config).__name__}."
+        )
+
+    providers = config.get("providers")
+    if not isinstance(providers, dict):
+        return []
+
+    inspected: list[InspectedProvider] = []
+    for provider_id, provider_cfg in providers.items():
+        if not isinstance(provider_id, str) or not isinstance(provider_cfg, dict):
+            continue
+        if not _is_ollama_provider(provider_id, provider_cfg):
+            continue
+
+        label = _extract_provider_label(provider_id, provider_cfg.get("name"))
+
+        settings = provider_cfg.get("settings")
+        raw_base_url = settings.get("baseURL", "") if isinstance(settings, dict) else ""
+        if isinstance(raw_base_url, str):
+            url = raw_base_url.strip().rstrip("/")
+            if url.lower().endswith("/v1"):
+                url = url[:-3].rstrip("/")
+        else:
+            url = ""
+
+        raw_models = provider_cfg.get("models")
+        if isinstance(raw_models, dict):
+            models = [str(key) for key in raw_models.keys()]
+        elif isinstance(raw_models, list):
+            models = [str(item) for item in raw_models if isinstance(item, str)]
+        else:
+            models = []
+
+        inspected.append(
+            InspectedProvider(
+                provider_id=provider_id,
+                label=label,
+                url=url,
+                models=models,
+            )
+        )
+
+    ordered = sorted(enumerate(inspected), key=_provider_sort_key)
+    return [provider for _, provider in ordered]
+
+
 def load_hosts(path: Path | str | None = None) -> list[OllamaHost]:
     """Load saved Ollama server rows from disk, returning an empty list if absent."""
     hosts_path = Path(path).expanduser() if path is not None else get_hosts_file_path()
@@ -205,40 +321,51 @@ def _fetch_ollama_models(tags_url: str, timeout: float = DEFAULT_TIMEOUT_SECONDS
     return model_names
 
 
-def _merge_provider_config(providers: dict[str, Any], fetched: _FetchedHost) -> None:
-    """Merge a single successfully fetched Ollama provider into the providers dictionary."""
-    existing_provider = providers.get(fetched.provider_id)
-    if not isinstance(existing_provider, dict):
-        provider_cfg: dict[str, Any] = {
-            "name": fetched.provider_name,
-            "package": OPENCODE_OPENAI_PACKAGE,
-            "settings": {"baseURL": fetched.base_url},
-            "models": {},
-        }
-    else:
-        provider_cfg = existing_provider
-        provider_cfg["name"] = fetched.provider_name
-        provider_cfg.setdefault("package", OPENCODE_OPENAI_PACKAGE)
-        if not isinstance(provider_cfg.get("settings"), dict):
-            provider_cfg["settings"] = {}
-        provider_cfg["settings"]["baseURL"] = fetched.base_url
+def _normalize_base_url_for_match(raw_base_url: object) -> str | None:
+    """Normalize an existing provider settings.baseURL into scheme://host:port/v1."""
+    if not isinstance(raw_base_url, str):
+        return None
+    cleaned = raw_base_url.strip().rstrip("/")
+    if not cleaned:
+        return None
+    if cleaned.lower().endswith("/v1"):
+        cleaned = cleaned[:-3].rstrip("/")
+    try:
+        return f"{normalize_ollama_url(cleaned)}/v1"
+    except ValueError:
+        return None
 
-    existing_models = (
-        provider_cfg.get("models")
-        if isinstance(provider_cfg.get("models"), dict)
-        else {}
-    )
-    label_suffix = fetched.label.capitalize()
+
+def _build_provider_config(
+    fetched: _FetchedHost,
+    previous_provider: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build a fresh Ollama provider dict while preserving non-name custom model keys."""
+    settings: dict[str, Any] = {}
+    prev_models: dict[str, Any] = {}
+    if isinstance(previous_provider, dict):
+        prev_settings = previous_provider.get("settings")
+        if isinstance(prev_settings, dict):
+            settings = dict(prev_settings)
+        raw_prev_models = previous_provider.get("models")
+        if isinstance(raw_prev_models, dict):
+            prev_models = raw_prev_models
+
+    settings["baseURL"] = fetched.base_url
+
     rebuilt_models: dict[str, Any] = {}
     for model_name in fetched.model_names:
-        existing_entry = existing_models.get(model_name)
-        if isinstance(existing_entry, dict):
-            rebuilt_models[model_name] = existing_entry
-        else:
-            rebuilt_models[model_name] = {"name": f"{model_name} {label_suffix}"}
+        prev_entry = prev_models.get(model_name)
+        entry = dict(prev_entry) if isinstance(prev_entry, dict) else {}
+        entry["name"] = f"{model_name} {fetched.label}"
+        rebuilt_models[model_name] = entry
 
-    provider_cfg["models"] = rebuilt_models
-    providers[fetched.provider_id] = provider_cfg
+    return {
+        "name": fetched.provider_name,
+        "package": OPENCODE_OPENAI_PACKAGE,
+        "settings": settings,
+        "models": rebuilt_models,
+    }
 
 
 def sync_ollama_hosts(
@@ -272,14 +399,12 @@ def sync_ollama_hosts(
             )
             continue
 
-        provider_id = f"ollama_{label.lower()}"
-
         if not raw_url:
             results.append(
                 HostSyncResult(
                     label=label,
                     url="",
-                    provider_id=provider_id,
+                    provider_id="",
                     ok=False,
                     message="Missing server URL.",
                 )
@@ -293,14 +418,14 @@ def sync_ollama_hosts(
                 HostSyncResult(
                     label=label,
                     url=raw_url,
-                    provider_id=provider_id,
+                    provider_id="",
                     ok=False,
                     message=str(exc),
                 )
             )
             continue
 
-        provider_name = f"Ollama {label.capitalize()}"
+        provider_name = f"Ollama {label}"
         base_url = f"{normalized_url}/v1"
         tags_url = f"{normalized_url}/api/tags"
 
@@ -319,27 +444,29 @@ def sync_ollama_hosts(
                 HostSyncResult(
                     label=label,
                     url=normalized_url,
-                    provider_id=provider_id,
+                    provider_id="",
                     ok=False,
                     message=f"Failed to query {tags_url}: {exc}",
                 )
             )
             continue
 
+        result_index = len(results)
         fetched_hosts.append(
             _FetchedHost(
                 label=label,
-                provider_id=provider_id,
+                provider_id="",
                 provider_name=provider_name,
                 base_url=base_url,
                 model_names=model_names,
+                result_index=result_index,
             )
         )
         results.append(
             HostSyncResult(
                 label=label,
                 url=normalized_url,
-                provider_id=provider_id,
+                provider_id="",
                 ok=True,
                 model_count=len(model_names),
                 message=f"Synced {len(model_names)} model(s).",
@@ -359,12 +486,33 @@ def sync_ollama_hosts(
         config = {}
 
     config.setdefault("$schema", OPENCODE_SCHEMA_URL)
-    if not isinstance(config.get("providers"), dict):
-        config["providers"] = {}
+    existing_providers = config.get("providers")
+    if not isinstance(existing_providers, dict):
+        existing_providers = {}
 
-    providers: dict[str, Any] = config["providers"]
-    for fetched in fetched_hosts:
-        _merge_provider_config(providers, fetched)
+    preserved_providers: dict[str, Any] = {}
+    existing_by_url: dict[str, dict[str, Any]] = {}
+    for key, value in existing_providers.items():
+        if isinstance(key, str) and _is_ollama_provider_entry(key, value):
+            if isinstance(value, dict):
+                settings = value.get("settings")
+                if isinstance(settings, dict):
+                    norm_url = _normalize_base_url_for_match(settings.get("baseURL"))
+                    if norm_url and norm_url not in existing_by_url:
+                        existing_by_url[norm_url] = value
+        else:
+            preserved_providers[key] = value
+
+    rebuilt_providers: dict[str, Any] = dict(preserved_providers)
+    for index, fetched in enumerate(fetched_hosts, start=1):
+        target_provider_id = f"ollama{index}"
+        previous_provider = existing_by_url.get(fetched.base_url)
+        rebuilt_providers[target_provider_id] = _build_provider_config(
+            fetched, previous_provider
+        )
+        results[fetched.result_index].provider_id = target_provider_id
+
+    config["providers"] = rebuilt_providers
 
     target_path.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(config, indent=4, ensure_ascii=False) + "\n"

@@ -13,6 +13,7 @@ from opencode_ollama_sync.sync import (
     SyncResult,
     get_default_config_path,
     get_hosts_file_path,
+    inspect_config_providers,
     load_hosts,
     save_hosts,
     sync_ollama_hosts,
@@ -178,6 +179,10 @@ class OllamaSyncApp(QtWidgets.QMainWindow):
         browse_button.clicked.connect(self._on_browse_clicked)
         layout.addWidget(browse_button)
 
+        self._load_button = QtWidgets.QPushButton("Load")
+        self._load_button.clicked.connect(self._on_load_clicked)
+        layout.addWidget(self._load_button)
+
         return group
 
     def _build_servers_section(self) -> QtWidgets.QGroupBox:
@@ -291,6 +296,13 @@ class OllamaSyncApp(QtWidgets.QMainWindow):
         self._rows_layout.removeWidget(row_obj.container)
         row_obj.container.deleteLater()
 
+    def _clear_rows(self) -> None:
+        """Remove all existing server rows from the list."""
+        for row_obj in self._rows:
+            self._rows_layout.removeWidget(row_obj.container)
+            row_obj.container.deleteLater()
+        self._rows.clear()
+
     def _on_browse_clicked(self) -> None:
         """Open a file dialog to choose the target opencode.jsonc path."""
         current_raw = self.config_path_edit.text().strip()
@@ -312,6 +324,74 @@ class OllamaSyncApp(QtWidgets.QMainWindow):
         )
         if selected:
             self.config_path_edit.setText(selected)
+
+    def _on_load_clicked(self) -> None:
+        """Load configured Ollama providers from the target opencode.jsonc file."""
+        if self._is_syncing:
+            return
+
+        raw_path = self.config_path_edit.text().strip()
+        if not raw_path:
+            QtWidgets.QMessageBox.warning(
+                self,
+                "File Not Found",
+                "The configuration file does not exist:\n",
+            )
+            self._append_log("[WARN] Target configuration path cannot be empty.", "warn")
+            return
+
+        config_path = Path(raw_path).expanduser()
+        if not config_path.exists():
+            QtWidgets.QMessageBox.warning(
+                self,
+                "File Not Found",
+                f"The configuration file does not exist:\n{config_path}",
+            )
+            self._append_log(
+                f"[WARN] The configuration file does not exist: {config_path}",
+                "warn",
+            )
+            return
+
+        try:
+            providers = inspect_config_providers(config_path)
+        except Exception as exc:  # noqa: BLE001 - surface exact cause in dialog and log
+            error_detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Invalid Configuration",
+                f"Could not read configuration file:\n{error_detail}",
+            )
+            self._append_log(
+                f"[WARN] Could not read configuration file {config_path}: {error_detail}",
+                "warn",
+            )
+            return
+
+        if not providers:
+            QtWidgets.QMessageBox.warning(
+                self,
+                "No Servers Configured",
+                f"No Ollama servers were found in:\n{config_path}",
+            )
+            self._append_log(
+                f"[WARN] No Ollama servers were found in: {config_path}",
+                "warn",
+            )
+            return
+
+        self._clear_rows()
+        for provider in providers:
+            self._add_row(OllamaHost(label=provider.label, url=provider.url))
+
+        self._append_log(f"Loaded {len(providers)} server(s) from: {config_path}")
+        for provider in providers:
+            models_summary = ", ".join(provider.models) if provider.models else "none"
+            self._append_log(
+                f"[OK] {provider.label} ({provider.url or 'no URL'}) -> "
+                f"{provider.provider_id} ({len(provider.models)} model(s): {models_summary})",
+                "ok",
+            )
 
     def _append_log(self, message: str, level: str = "info") -> None:
         """Append a styled line to the read-only output log and scroll to bottom."""
@@ -369,6 +449,7 @@ class OllamaSyncApp(QtWidgets.QMainWindow):
         self._is_syncing = True
         self._sync_button.setEnabled(False)
         self._sync_button.setText("Syncing...")
+        self._load_button.setEnabled(False)
         self._append_log(f"Syncing models from {len(hosts)} server(s)...")
 
         thread = QtCore.QThread(self)
@@ -394,6 +475,7 @@ class OllamaSyncApp(QtWidgets.QMainWindow):
         self._is_syncing = False
         self._sync_button.setEnabled(True)
         self._sync_button.setText("Sync Models")
+        self._load_button.setEnabled(True)
 
         for result in summary.results:
             if result.ok:
@@ -422,6 +504,7 @@ class OllamaSyncApp(QtWidgets.QMainWindow):
         self._is_syncing = False
         self._sync_button.setEnabled(True)
         self._sync_button.setText("Sync Models")
+        self._load_button.setEnabled(True)
         self._append_log(f"[WARN] Synchronization failed: {error_message}", "warn")
 
     @QtCore.Slot()

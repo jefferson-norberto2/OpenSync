@@ -6,9 +6,10 @@ A lightweight, cross-platform (Linux and Windows) desktop application built with
 
 - Native cross-platform desktop interface powered by PySide6 (`pyside6-essentials`) with Python standard library networking and JSONC parsing.
 - Normalizes host addresses automatically (e.g. `192.168.155.46` -> `http://192.168.155.46:11434`).
-- Automatically derives each provider ID from its server label (`ollama_<label>`, e.g. `Jetson` -> `ollama_jetson`).
-- Safely parses existing JSONC files with `//` comments, `/* ... */` block comments, and trailing commas while preserving URLs and custom model settings.
+- Assigns sequential provider IDs (`ollama1`, `ollama2`, ...) while preserving exact label casing and unrelated non-Ollama providers.
+- Safely parses existing JSONC files with `//` comments, `/* ... */` block comments, and trailing commas while preserving URLs and custom non-`name` model options.
 - Persists configured servers (`url` and `label`) in `~/.config/opencode/ollama_sync_hosts.json`.
+- Can inspect and load configured `ollama_*` servers from an existing `opencode.jsonc` via the **Load** button (with modal alerts if the file is missing, invalid, or has no Ollama servers).
 - Runs network discovery in a background `QThread` worker so the UI stays responsive.
 - Leaves `opencode.jsonc` untouched if no servers respond successfully.
 
