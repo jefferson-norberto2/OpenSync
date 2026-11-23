@@ -1,0 +1,34 @@
+"""OpenCode Ollama Sync package."""
+
+from __future__ import annotations
+
+from opencode_ollama_sync.sync import (
+    HostSyncResult,
+    OllamaHost,
+    SyncResult,
+    get_default_config_path,
+    get_hosts_file_path,
+    load_hosts,
+    load_jsonc,
+    normalize_ollama_url,
+    parse_jsonc,
+    save_hosts,
+    sync_ollama_hosts,
+)
+
+__version__ = "0.1.0"
+
+__all__ = [
+    "HostSyncResult",
+    "OllamaHost",
+    "SyncResult",
+    "__version__",
+    "get_default_config_path",
+    "get_hosts_file_path",
+    "load_hosts",
+    "load_jsonc",
+    "normalize_ollama_url",
+    "parse_jsonc",
+    "save_hosts",
+    "sync_ollama_hosts",
+]

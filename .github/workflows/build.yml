@@ -1,0 +1,55 @@
+name: Build Standalone Executables
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_name: opencode-ollama-sync-linux
+            artifact_path: dist/opencode-ollama-sync
+          - os: windows-latest
+            artifact_name: opencode-ollama-sync-windows
+            artifact_path: dist/opencode-ollama-sync.exe
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tkinter dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-tk libx11-dev libxtst-dev
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python and install dependencies
+        run: |
+          uv python install 3.12
+          uv sync --python 3.12 --dev
+
+      - name: Run unit tests
+        run: uv run pytest
+
+      - name: Build single-file executable
+        run: uv run pyinstaller --onefile --windowed --name opencode-ollama-sync src/opencode_ollama_sync/__main__.py
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_path }}
+          if-no-files-found: error
