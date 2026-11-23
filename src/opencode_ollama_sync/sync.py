@@ -34,7 +34,6 @@ class OllamaHost:
 
     label: str
     url: str
-    provider_id: str = ""
 
 
 @dataclass(slots=True)
@@ -158,12 +157,11 @@ def load_hosts(path: Path | str | None = None) -> list[OllamaHost]:
             continue
         label = item.get("label", "")
         url = item.get("url", "")
-        provider_id = item.get("provider_id", "")
+        # Ignore any legacy provider_id field from older persistence files.
         hosts.append(
             OllamaHost(
                 label=label if isinstance(label, str) else str(label),
                 url=url if isinstance(url, str) else str(url),
-                provider_id=provider_id if isinstance(provider_id, str) else str(provider_id),
             )
         )
     return hosts
@@ -175,9 +173,8 @@ def save_hosts(hosts: Sequence[OllamaHost], path: Path | str | None = None) -> P
     hosts_path.parent.mkdir(parents=True, exist_ok=True)
     payload = [
         {
-            "label": host.label.strip(),
             "url": host.url.strip(),
-            "provider_id": host.provider_id.strip(),
+            "label": host.label.strip(),
         }
         for host in hosts
     ]
@@ -262,26 +259,27 @@ def sync_ollama_hosts(
     for host in hosts:
         label = host.label.strip()
         raw_url = host.url.strip()
-        custom_provider_id = host.provider_id.strip()
 
         if not label:
             results.append(
                 HostSyncResult(
                     label=raw_url or "<unnamed>",
                     url=raw_url,
-                    provider_id=custom_provider_id,
+                    provider_id="",
                     ok=False,
                     message="Missing server label.",
                 )
             )
             continue
 
+        provider_id = f"ollama_{label.lower()}"
+
         if not raw_url:
             results.append(
                 HostSyncResult(
                     label=label,
                     url="",
-                    provider_id=custom_provider_id or f"ollama_{label.lower()}",
+                    provider_id=provider_id,
                     ok=False,
                     message="Missing server URL.",
                 )
@@ -295,14 +293,13 @@ def sync_ollama_hosts(
                 HostSyncResult(
                     label=label,
                     url=raw_url,
-                    provider_id=custom_provider_id or f"ollama_{label.lower()}",
+                    provider_id=provider_id,
                     ok=False,
                     message=str(exc),
                 )
             )
             continue
 
-        provider_id = custom_provider_id or f"ollama_{label.lower()}"
         provider_name = f"Ollama {label.capitalize()}"
         base_url = f"{normalized_url}/v1"
         tags_url = f"{normalized_url}/api/tags"

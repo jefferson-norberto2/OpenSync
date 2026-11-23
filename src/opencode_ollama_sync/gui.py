@@ -82,9 +82,8 @@ class _ServerRow:
     """UI widgets for a single Ollama server entry row."""
 
     container: QtWidgets.QWidget
-    label_edit: QtWidgets.QLineEdit
     url_edit: QtWidgets.QLineEdit
-    provider_id_edit: QtWidgets.QLineEdit
+    label_edit: QtWidgets.QLineEdit
     remove_button: QtWidgets.QPushButton
 
     def to_host(self) -> OllamaHost:
@@ -92,7 +91,6 @@ class _ServerRow:
         return OllamaHost(
             label=self.label_edit.text().strip(),
             url=self.url_edit.text().strip(),
-            provider_id=self.provider_id_edit.text().strip(),
         )
 
 
@@ -193,9 +191,8 @@ class OllamaSyncApp(QtWidgets.QMainWindow):
         headers_layout.setSpacing(8)
 
         header_specs = (
-            ("Label", 2),
             ("IP or URL (default port 11434)", 4),
-            ("Provider ID (optional)", 2),
+            ("Label", 2),
         )
         for text, stretch in header_specs:
             label = QtWidgets.QLabel(text)
@@ -262,28 +259,23 @@ class OllamaSyncApp(QtWidgets.QMainWindow):
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(8)
 
-        label_edit = QtWidgets.QLineEdit(host.label if host else "")
-        label_edit.setPlaceholderText("e.g. desktop")
-
         url_edit = QtWidgets.QLineEdit(host.url if host else "")
-        url_edit.setPlaceholderText("e.g. 192.168.155.46 or http://host:11434")
+        url_edit.setPlaceholderText("e.g., 192.168.155.46")
 
-        provider_id_edit = QtWidgets.QLineEdit(host.provider_id if host else "")
-        provider_id_edit.setPlaceholderText("Auto (ollama_<label>)")
+        label_edit = QtWidgets.QLineEdit(host.label if host else "")
+        label_edit.setPlaceholderText("e.g., Jetson")
 
         remove_button = QtWidgets.QPushButton("Remove")
         remove_button.setFixedWidth(_REMOVE_BUTTON_WIDTH)
 
-        row_layout.addWidget(label_edit, stretch=2)
         row_layout.addWidget(url_edit, stretch=4)
-        row_layout.addWidget(provider_id_edit, stretch=2)
+        row_layout.addWidget(label_edit, stretch=2)
         row_layout.addWidget(remove_button)
 
         row_obj = _ServerRow(
             container=row_widget,
-            label_edit=label_edit,
             url_edit=url_edit,
-            provider_id_edit=provider_id_edit,
+            label_edit=label_edit,
             remove_button=remove_button,
         )
         remove_button.clicked.connect(lambda _checked=False, r=row_obj: self._remove_row(r))
@@ -343,7 +335,7 @@ class OllamaSyncApp(QtWidgets.QMainWindow):
         hosts: list[OllamaHost] = []
         for row in self._rows:
             host = row.to_host()
-            if host.label or host.url or host.provider_id:
+            if host.url or host.label:
                 hosts.append(host)
         return hosts
 

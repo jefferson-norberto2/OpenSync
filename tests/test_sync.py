@@ -140,17 +140,37 @@ class TestPathsAndHostPersistence:
     def test_save_and_load_hosts_round_trip(self, tmp_path: Path) -> None:
         hosts_file = tmp_path / "nested" / "ollama_sync_hosts.json"
         hosts = [
-            OllamaHost(label="Desktop", url="192.168.155.46", provider_id=""),
-            OllamaHost(
-                label="Server",
-                url="http://10.0.0.5:11434",
-                provider_id="custom_server",
-            ),
+            OllamaHost(label="Desktop", url="192.168.155.46"),
+            OllamaHost(label="Jetson", url="http://10.0.0.5:11434"),
         ]
 
         save_hosts(hosts, hosts_file)
+        saved_json = json.loads(hosts_file.read_text(encoding="utf-8"))
+        assert saved_json == [
+            {"url": "192.168.155.46", "label": "Desktop"},
+            {"url": "http://10.0.0.5:11434", "label": "Jetson"},
+        ]
+
         loaded = load_hosts(hosts_file)
         assert loaded == hosts
+
+    def test_load_hosts_ignores_legacy_provider_id(self, tmp_path: Path) -> None:
+        hosts_file = tmp_path / "ollama_sync_hosts.json"
+        hosts_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "label": "Jetson",
+                        "url": "192.168.155.46",
+                        "provider_id": "legacy_custom_id",
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        loaded = load_hosts(hosts_file)
+        assert loaded == [OllamaHost(label="Jetson", url="192.168.155.46")]
 
     def test_load_hosts_returns_empty_when_missing_or_corrupt(
         self, tmp_path: Path
@@ -166,17 +186,13 @@ class TestPathsAndHostPersistence:
 class TestSyncOllamaHosts:
     """Tests for sync_ollama_hosts."""
 
-    def test_creates_new_config_with_derived_and_custom_providers(
+    def test_creates_new_config_with_automatic_providers(
         self, tmp_path: Path
     ) -> None:
         target = tmp_path / "opencode" / "opencode.jsonc"
         hosts = [
-            OllamaHost(label="desktop", url="192.168.155.46", provider_id=""),
-            OllamaHost(
-                label="lab",
-                url="http://10.0.0.12:11435/",
-                provider_id="my_lab_ollama",
-            ),
+            OllamaHost(label="desktop", url="192.168.155.46"),
+            OllamaHost(label="  Jetson  ", url="http://10.0.0.12:11435/"),
         ]
 
         def fake_urlopen(url: str, timeout: float = 5.0) -> MagicMock:
@@ -198,7 +214,7 @@ class TestSyncOllamaHosts:
         assert all(r.ok for r in summary.results)
         assert summary.results[0].provider_id == "ollama_desktop"
         assert summary.results[0].model_count == 2
-        assert summary.results[1].provider_id == "my_lab_ollama"
+        assert summary.results[1].provider_id == "ollama_jetson"
         assert summary.results[1].model_count == 1
 
         raw_text = target.read_text(encoding="utf-8")
@@ -218,12 +234,12 @@ class TestSyncOllamaHosts:
                         "qwen2.5:14b": {"name": "qwen2.5:14b Desktop"},
                     },
                 },
-                "my_lab_ollama": {
-                    "name": "Ollama Lab",
+                "ollama_jetson": {
+                    "name": "Ollama Jetson",
                     "package": OPENCODE_OPENAI_PACKAGE,
                     "settings": {"baseURL": "http://10.0.0.12:11435/v1"},
                     "models": {
-                        "mistral:7b": {"name": "mistral:7b Lab"},
+                        "mistral:7b": {"name": "mistral:7b Jetson"},
                     },
                 },
             },
@@ -265,7 +281,7 @@ class TestSyncOllamaHosts:
             encoding="utf-8",
         )
 
-        hosts = [OllamaHost(label="Desktop", url="192.168.155.99:11434", provider_id="")]
+        hosts = [OllamaHost(label="Desktop", url="192.168.155.99:11434")]
         payload = {
             "models": [
                 {"name": "llama3.2:latest"},
