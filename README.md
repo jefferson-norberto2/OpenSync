@@ -74,3 +74,9 @@ The executable will be written to `dist\opencode-ollama-sync.exe`.
 ## CI Builds
 
 [`.github/workflows/build.yml`](.github/workflows/build.yml) builds standalone Linux (`ubuntu-latest`) and Windows (`windows-latest`) executables on manual `workflow_dispatch` runs and on `v*` version tags.
+
+## License
+
+Copyright (C) 2026 jefferson-norberto2.
+
+This project is licensed under the GNU General Public License v3.0 — see the [LICENSE](LICENSE) file for details.

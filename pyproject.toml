@@ -7,6 +7,8 @@ name = "opencode-ollama-sync"
 version = "0.1.0"
 description = "Cross-platform desktop application to sync Ollama server models into OpenCode configuration (opencode.jsonc)."
 readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "jefferson-norberto2" }]
 requires-python = ">=3.11"
 dependencies = [
     "pyside6-essentials>=6.7.0",
