@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import http.client
 import json
 import os
 from pathlib import Path
 import re
-from typing import Any, Sequence
+from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -79,16 +80,21 @@ class _FetchedHost:
     result_index: int
 
 
-def get_default_config_path() -> Path:
-    """Return the default OpenCode configuration path respecting XDG_CONFIG_HOME."""
+def _get_opencode_config_dir() -> Path:
+    """Return the OpenCode configuration directory respecting XDG_CONFIG_HOME."""
     xdg_config_home = os.environ.get("XDG_CONFIG_HOME", "").strip()
     base_dir = Path(xdg_config_home).expanduser() if xdg_config_home else Path.home() / ".config"
-    return base_dir / "opencode" / "opencode.jsonc"
+    return base_dir / "opencode"
+
+
+def get_default_config_path() -> Path:
+    """Return the default OpenCode configuration path respecting XDG_CONFIG_HOME."""
+    return _get_opencode_config_dir() / "opencode.jsonc"
 
 
 def get_hosts_file_path() -> Path:
     """Return the path used to persist configured Ollama servers between runs."""
-    return Path.home() / ".config" / "opencode" / "ollama_sync_hosts.json"
+    return _get_opencode_config_dir() / "ollama_sync_hosts.json"
 
 
 def normalize_ollama_url(raw_url: str) -> str:
@@ -156,7 +162,7 @@ def _extract_provider_label(provider_id: str, raw_name: object) -> str:
     if isinstance(raw_name, str):
         stripped_name = raw_name.strip()
         if stripped_name.lower().startswith("ollama "):
-            extracted = stripped_name[len("ollama ") :].strip()
+            extracted = stripped_name[len("ollama "):].strip()
             if extracted:
                 return extracted
         elif stripped_name and stripped_name.lower() != "ollama":
@@ -164,11 +170,11 @@ def _extract_provider_label(provider_id: str, raw_name: object) -> str:
 
     lowered_id = provider_id.lower()
     if lowered_id.startswith("ollama_"):
-        suffix = provider_id[len("ollama_") :].strip("_- ")
+        suffix = provider_id[len("ollama_"):].strip("_- ")
         if suffix:
             return suffix.capitalize()
     elif lowered_id.startswith("ollama"):
-        suffix = provider_id[len("ollama") :].strip("_- ")
+        suffix = provider_id[len("ollama"):].strip("_- ")
         if suffix:
             return suffix.capitalize() if not suffix.isdigit() else provider_id
     return provider_id
@@ -234,7 +240,7 @@ def inspect_config_providers(config_path: Path | str) -> list[InspectedProvider]
 
         raw_models = provider_cfg.get("models")
         if isinstance(raw_models, dict):
-            models = [str(key) for key in raw_models.keys()]
+            models = [str(key) for key in raw_models]
         elif isinstance(raw_models, list):
             models = [str(item) for item in raw_models if isinstance(item, str)]
         else:
@@ -307,7 +313,9 @@ def _fetch_ollama_models(tags_url: str, timeout: float = DEFAULT_TIMEOUT_SECONDS
     text = raw_body.decode("utf-8") if isinstance(raw_body, (bytes, bytearray)) else str(raw_body)
     payload = json.loads(text)
     if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
-        raise ValueError("Invalid /api/tags payload: expected JSON object containing a 'models' list.")
+        raise ValueError(
+            "Invalid /api/tags payload: expected JSON object containing a 'models' list."
+        )
 
     model_names: list[str] = []
     for entry in payload["models"]:

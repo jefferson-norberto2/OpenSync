@@ -9,12 +9,14 @@ import urllib.error
 
 import pytest
 
+from opencode_ollama_sync import __version__
 from opencode_ollama_sync.sync import (
     OPENCODE_OPENAI_PACKAGE,
     OPENCODE_SCHEMA_URL,
     InspectedProvider,
     OllamaHost,
     get_default_config_path,
+    get_hosts_file_path,
     inspect_config_providers,
     load_hosts,
     load_jsonc,
@@ -138,6 +140,26 @@ class TestPathsAndHostPersistence:
             get_default_config_path()
             == Path.home() / ".config" / "opencode" / "opencode.jsonc"
         )
+
+    def test_hosts_file_path_uses_xdg_config_home(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        xdg_dir = tmp_path / "xdg"
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_dir))
+        assert get_hosts_file_path() == xdg_dir / "opencode" / "ollama_sync_hosts.json"
+
+    def test_hosts_file_path_falls_back_to_home(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+        assert (
+            get_hosts_file_path()
+            == Path.home() / ".config" / "opencode" / "ollama_sync_hosts.json"
+        )
+
+    def test_package_exposes_version(self) -> None:
+        assert isinstance(__version__, str)
+        assert __version__ != ""
 
     def test_save_and_load_hosts_round_trip(self, tmp_path: Path) -> None:
         hosts_file = tmp_path / "nested" / "ollama_sync_hosts.json"

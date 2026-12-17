@@ -7,6 +7,8 @@ name = "opencode-ollama-sync"
 version = "0.1.0"
 description = "Cross-platform desktop application to sync Ollama server models into OpenCode configuration (opencode.jsonc)."
 readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "jefferson-norberto2" }]
 requires-python = ">=3.11"
 dependencies = [
     "pyside6-essentials>=6.7.0",
@@ -27,3 +29,22 @@ packages = ["src/opencode_ollama_sync"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "BLE"]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+check_untyped_defs = true
+no_implicit_optional = true

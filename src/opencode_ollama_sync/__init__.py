@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from importlib.metadata import PackageNotFoundError, version
+
 from opencode_ollama_sync.sync import (
     HostSyncResult,
     InspectedProvider,
@@ -18,7 +20,10 @@ from opencode_ollama_sync.sync import (
     sync_ollama_hosts,
 )
 
-__version__ = "0.1.0"
+try:
+    __version__ = version("opencode-ollama-sync")
+except PackageNotFoundError:
+    __version__ = "0.1.0"
 
 __all__ = [
     "HostSyncResult",

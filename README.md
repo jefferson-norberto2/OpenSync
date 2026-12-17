@@ -8,7 +8,7 @@ A lightweight, cross-platform (Linux and Windows) desktop application built with
 - Normalizes host addresses automatically (e.g. `192.168.155.46` -> `http://192.168.155.46:11434`).
 - Assigns sequential provider IDs (`ollama1`, `ollama2`, ...) while preserving exact label casing and unrelated non-Ollama providers.
 - Safely parses existing JSONC files with `//` comments, `/* ... */` block comments, and trailing commas while preserving URLs and custom non-`name` model options.
-- Persists configured servers (`url` and `label`) in `~/.config/opencode/ollama_sync_hosts.json`.
+- Persists configured servers (`url` and `label`) in `$XDG_CONFIG_HOME/opencode/ollama_sync_hosts.json` (or `~/.config/opencode/ollama_sync_hosts.json`).
 - Can inspect and load configured `ollama_*` servers from an existing `opencode.jsonc` via the **Load** button (with modal alerts if the file is missing, invalid, or has no Ollama servers).
 - Runs network discovery in a background `QThread` worker so the UI stays responsive.
 - Leaves `opencode.jsonc` untouched if no servers respond successfully.
@@ -74,3 +74,9 @@ The executable will be written to `dist\opencode-ollama-sync.exe`.
 ## CI Builds
 
 [`.github/workflows/build.yml`](.github/workflows/build.yml) builds standalone Linux (`ubuntu-latest`) and Windows (`windows-latest`) executables on manual `workflow_dispatch` runs and on `v*` version tags.
+
+## License
+
+Copyright (C) 2026 jefferson-norberto2.
+
+This project is licensed under the GNU General Public License v3.0 — see the [LICENSE](LICENSE) file for details.
