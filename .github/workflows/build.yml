@@ -6,6 +6,9 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Build (${{ matrix.os }})
@@ -49,13 +52,16 @@ jobs:
           uv python install 3.12
           uv sync --python 3.12 --dev
 
-      - name: Run unit tests
-        run: uv run pytest -v
+      - name: Run Ruff lint
+        run: uv run --with ruff ruff check .
 
-      - name: Run headless PySide6 smoke test
+      - name: Run Mypy type check
+        run: uv run --with mypy mypy src
+
+      - name: Run unit and GUI tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: uv run python -c "from PySide6 import QtWidgets; from opencode_ollama_sync.gui import OllamaSyncApp; app = QtWidgets.QApplication([]); win = OllamaSyncApp(); win.close()"
+        run: uv run pytest -v
 
       - name: Build single-file executable
         run: uv run pyinstaller --onefile --windowed --name opencode-ollama-sync src/opencode_ollama_sync/__main__.py
@@ -66,3 +72,24 @@ jobs:
           name: ${{ matrix.artifact_name }}
           path: ${{ matrix.artifact_path }}
           if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload binaries to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

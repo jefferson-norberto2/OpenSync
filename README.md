@@ -73,7 +73,9 @@ The executable will be written to `dist\opencode-ollama-sync.exe`.
 
 ## CI Builds
 
-[`.github/workflows/build.yml`](.github/workflows/build.yml) builds standalone Linux (`ubuntu-latest`) and Windows (`windows-latest`) executables on manual `workflow_dispatch` runs and on `v*` version tags.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs Ruff, Mypy, and `pytest` on pushes and pull requests to `main`.
+
+[`.github/workflows/build.yml`](.github/workflows/build.yml) builds standalone Linux (`ubuntu-latest`) and Windows (`windows-latest`) executables on manual `workflow_dispatch` runs and on `v*` version tags, attaching both binaries automatically to the corresponding GitHub Release.
 
 ## License
 
